@@ -15,6 +15,7 @@ import StreamPanel from "@/components/stream-panel"
 import MonitorPanel from "@/components/monitor-panel"
 import SettingsPanel from "@/components/settings-panel"
 import FramesPanel from "@/components/frames-panel"
+import DatasetPanel from "@/components/dataset-panel"
 import ModelsPanel from "@/components/models-panel"
 import ScriptsPanel from "@/components/scripts-panel"
 
@@ -25,18 +26,18 @@ import { CiWarning } from "react-icons/ci";
 import { IoIosNotificationsOutline } from "react-icons/io";
 
 
-const LeftPanelOption = {
-	Stream: 0,
-	Monitor: 1,
-	Settings: 2
+const LeftPanelOptions = {
+	stream: 0,
+	monitor: 1,
+	settings: 2
 }
 
-const RightPanelOption = {
-	Frames: 0,
-	Models: 1,
-	Scripts: 2
+const RightPanelOptions = {
+	frames: 0,
+	dataset: 1,
+	models: 2,
+	scripts: 3
 }
-
 
 export function App() {
 
@@ -123,23 +124,23 @@ export function App() {
 	const [encodableFormats, setEncodableFormats] = useState<StreamFormat[] | null>(null);
 
 	// navigation states
-	const [left_panel_selected, setLeftPanel] = useState(LeftPanelOption.Stream)
-	const [right_panel_selected, setRightPanel] = useState(RightPanelOption.Frames)
+	const [left_panel_selected, setLeftPanel] = useState(LeftPanelOptions.stream)
+	const [right_panel_selected, setRightPanel] = useState(RightPanelOptions.frames)
 
 	let left_panel;
 	let right_panel;
 
 	switch (left_panel_selected) {
 
-		case LeftPanelOption.Stream:
+		case LeftPanelOptions.stream:
 			left_panel = <StreamPanel appActions={appActions} sensors={sensors} loadSensors={loadSensors} encodableFormats={encodableFormats}/>
 			break
 
-		case LeftPanelOption.Monitor:
+		case LeftPanelOptions.monitor:
 			left_panel = <MonitorPanel appActions={appActions}/>
 			break
 
-		case LeftPanelOption.Settings:
+		case LeftPanelOptions.settings:
 			left_panel = <SettingsPanel/>
 			break
 
@@ -147,15 +148,19 @@ export function App() {
 
 	switch (right_panel_selected) {
 
-		case RightPanelOption.Frames:
+		case RightPanelOptions.frames:
 			right_panel = <FramesPanel/>
 			break
 
-		case RightPanelOption.Models:
+		case RightPanelOptions.dataset:
+			right_panel = <DatasetPanel/>
+			break
+
+		case RightPanelOptions.models:
 			right_panel = <ModelsPanel/>
 			break
 
-		case RightPanelOption.Scripts:
+		case RightPanelOptions.scripts:
 			right_panel = <ScriptsPanel/>
 			break
 
@@ -298,21 +303,21 @@ export function App() {
 
 							<ToggleGroupItem onClick={(e) => {
 								e.preventDefault();
-								setLeftPanel(LeftPanelOption.Stream);
+								setLeftPanel(LeftPanelOptions.stream);
 								}}>
 								Stream
 							</ToggleGroupItem>
 					
 							<ToggleGroupItem onClick={(e) => {
 								e.preventDefault();
-								setLeftPanel(LeftPanelOption.Monitor);
+								setLeftPanel(LeftPanelOptions.monitor);
 								}}>
 								Monitor
 							</ToggleGroupItem>
 
 							<ToggleGroupItem onClick={(e) => {
 								e.preventDefault();
-								setLeftPanel(LeftPanelOption.Settings);
+								setLeftPanel(LeftPanelOptions.settings);
 								}}>
 								Settings
 							</ToggleGroupItem>
@@ -334,21 +339,28 @@ export function App() {
 
 							<ToggleGroupItem onClick={(e) => {
 								e.preventDefault();
-								setRightPanel(RightPanelOption.Frames);
+								setRightPanel(RightPanelOptions.frames);
 								}}>
 								Frames
 							</ToggleGroupItem>
 					
 							<ToggleGroupItem onClick={(e) => {
 								e.preventDefault();
-								setRightPanel(RightPanelOption.Models);
+								setRightPanel(RightPanelOptions.dataset);
+								}}>
+								Dataset
+							</ToggleGroupItem>
+
+							<ToggleGroupItem onClick={(e) => {
+								e.preventDefault();
+								setRightPanel(RightPanelOptions.models);
 								}}>
 								Models
 							</ToggleGroupItem>
 
 							<ToggleGroupItem onClick={(e) => {
 								e.preventDefault();
-								setRightPanel(RightPanelOption.Scripts);
+								setRightPanel(RightPanelOptions.scripts);
 								}}>
 								Scripts
 							</ToggleGroupItem>
