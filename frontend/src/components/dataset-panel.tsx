@@ -32,7 +32,7 @@ import { RiImageUploadLine } from "react-icons/ri";
 import { LuMousePointerClick } from "react-icons/lu";
 
 
-export default function FramesPanel() {
+export default function DatasetPanel() {
 
     const snapshots = useLiveQuery(
         () => ssdb.snapshots.orderBy("timestamp").reverse().toArray()
@@ -125,12 +125,15 @@ export default function FramesPanel() {
                         <DialogTitle>Annotate Snapshot</DialogTitle>
                         <DialogDescription>Annotations made on a snapshot then can be passed to a ML model.</DialogDescription>
                     </DialogHeader>
+                    <div className="w-full h-full bg-red-500"></div>
                     {
+                        /*
                         image_idx_selected !== null ? <AnnotationPanel image_url={image_urls[image_idx_selected]}/> : null
+                        */
                     }
                     <DialogFooter>
                         <DialogClose render={<Button variant="outline" onClick={() => setImageIdxSelected(null)}>Cancel</Button>} />
-                        <Button type="submit">Save changes</Button>
+                        <Button type="submit">Save changexs</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

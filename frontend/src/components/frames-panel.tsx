@@ -120,17 +120,22 @@ export default function FramesPanel() {
             <Button className="py-5" variant="outline"><RiImageUploadLine/> Upload an image</Button>
 
             <Dialog open={image_idx_selected !== null} onOpenChange={open_state => !open_state && setImageIdxSelected(null)} >
-                <DialogContent className="w-[90vw] h-[90vh] max-w-none sm:max-w-none">
+                <DialogContent className="w-[90vw] h-full max-h-[90vh] max-w-none sm:max-w-none flex flex-col">
                     <DialogHeader>
                         <DialogTitle>Annotate Snapshot</DialogTitle>
-                        <DialogDescription>Annotations made on a snapshot then can be passed to a ML model.</DialogDescription>
+                        <DialogDescription>Annotations applied on a snapshot will be used to create or optimize a mask that then can be saved to the dataset.</DialogDescription>
                     </DialogHeader>
-                    {
-                        image_idx_selected !== null ? <AnnotationPanel image_url={image_urls[image_idx_selected]}/> : null
-                    }
+                    <div className="w-full flex-1 min-h-0">
+                        {
+                            
+                            image_idx_selected !== null ? <AnnotationPanel image_url={image_urls[image_idx_selected]}/> : null   
+                            
+                        }
+                    </div>
                     <DialogFooter>
                         <DialogClose render={<Button variant="outline" onClick={() => setImageIdxSelected(null)}>Cancel</Button>} />
-                        <Button type="submit">Save changes</Button>
+                        <Button type="submit">Create mask</Button>
+                        <Button type="submit">Save this mask</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

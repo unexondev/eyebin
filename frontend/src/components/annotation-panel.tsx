@@ -1,13 +1,15 @@
-import { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 
-import { Stage, Layer, Image, Circle } from "react-konva"
+import { Stage, Layer, Image, Circle, Line } from "react-konva"
 import Konva from "konva";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider"
+import { Toggle } from "@/components/ui/toggle"
 
 import { MdOutlineZoomIn } from "react-icons/md";
 import { MdOutlineZoomOut } from "react-icons/md";
-import { Slider } from "@/components/ui/slider"
+import { FaPlus, FaMinus, FaTrashAlt } from "react-icons/fa";
 
 import type { Point } from "@/lib/defs";
 
@@ -15,7 +17,8 @@ import type { Point } from "@/lib/defs";
 export default function AnnotationPanel({ image_url } : { image_url : string }) {
 
     const [image_html, setImageHtml] = useState<HTMLImageElement | undefined>(undefined);
-    const [points, setPoints] = useState<Point[]>([ { coords: [10, 10], type: "include" } ]);
+    const [points, setPoints] = useState<Point[]>([ { coords: [100, 100], type: "positive" } ]);
+    const [selection_type, setSelectionType] = useState<"positive" | "negative">("positive");
 
     const [container_size, setContainerSize] = useState({
         width: 0,
@@ -102,67 +105,110 @@ export default function AnnotationPanel({ image_url } : { image_url : string }) 
     
     return (
 
-        <AspectRatio ref={container_ref} ratio={16/9} className="w-full min-w-0 max-h-full min-h-0">
-            
-            <div className="absolute flex flex-row gap-2 p-2 z-1 items-center">
-                <Button className="size-10" onClick={zoomIn}><MdOutlineZoomIn className="size-8"/></Button>
-                <Button className="size-10" onClick={zoomOut}><MdOutlineZoomOut className="size-8"/></Button>
-                <div className="w-50 mx-3 flex flex-col gap-2">
-                    <div className="flex flex-row justify-between items-center">
-                        <span>Brightness</span>
-                        <span className="text-primary/50">%{image_brightness}</span>
+        <div className="w-full h-full flex flex-col gap-5 p-5">
+
+            <div className="flex md:flex-row flex-col gap-3 md:items-center">
+                <div className="flex flex-row gap-3">
+                    <Button className="size-10" onClick={zoomIn}><MdOutlineZoomIn className="size-8"/></Button>
+                    <Button className="size-10" onClick={zoomOut}><MdOutlineZoomOut className="size-8"/></Button>
+                    <div className="w-50 mx-3 flex flex-col gap-2">
+                        <div className="flex flex-row justify-between items-center">
+                            <span>Brightness</span>
+                            <span className="text-primary/50">%{image_brightness}</span>
+                        </div>
+                        <Slider className="max-w-xs" value={image_brightness} onValueChange={setImageBrightness} max={300} step={1}/>
                     </div>
-                    <Slider className="max-w-xs" value={image_brightness} onValueChange={setImageBrightness} max={300} step={1}/>
+                </div>
+                <div className="flex flex-row gap-3 flex-1">
+                    <Toggle className="flex-1" aria-label="Positive selection" pressed={selection_type === "positive"} onPressedChange={(pressed) => pressed && setSelectionType("positive")}>
+                        <FaPlus /> Positive points
+                    </Toggle>
+                    <Toggle className="flex-1" aria-label="Negative selection" pressed={selection_type === "negative"} onPressedChange={(pressed) => pressed && setSelectionType("negative")}>
+                        <FaMinus /> Negative points
+                    </Toggle>
+                    <Button variant="outline" className="flex-1" onClick={() => setPoints([])}>
+                        <FaTrashAlt /> Clear all points
+                    </Button>
                 </div>
             </div>
-            
-            <div
-                className="
-                    w-full h-full overflow-auto rounded-md border
-                    [scrollbar-width:thin]
-                    [scrollbar-color:var(--border)_transparent]
-                    [&::-webkit-scrollbar]:w-2
-                    [&::-webkit-scrollbar]:h-2
-                    [&::-webkit-scrollbar-thumb]:rounded-full
-                    [&::-webkit-scrollbar-thumb]:bg-border
-                    [&::-webkit-scrollbar-thumb:hover]:bg-muted-foreground
-                "
-            >
 
-                {
-                    image_size && image_html && (
-                        <Stage
-                            width={image_size.width}
-                            height={image_size.height}
-                        >
-                            <Layer ref={layer_ref}>
-                                <Image
-                                    image={image_html}
-                                    width={image_size.width}
-                                    height={image_size.height}
-                                />
-                            </Layer>
-                            <Layer>
-                                {
-                                    points.map(point => (
-                                        <>
-                                            <Circle 
-                                                x={point.coords[0]} 
-                                                y={point.coords[1]} 
-                                                radius={5}
-                                                opacity={0.75}
-                                                fill={point.type === "include" ? "green" : "red"} 
-                                            />
-                                        </>
-                                    ))
-                                }
-                            </Layer>
-                        </Stage>
-                    )
-                }
-            </div>
+            <AspectRatio ref={container_ref} ratio={16/9} className="w-full flex-1 min-w-0 min-h-0 bg-black">
 
-        </AspectRatio>
+                <div
+                    className="
+                        w-full h-full overflow-auto flex flex-row justify-center items-center
+                        [scrollbar-width:thin]
+                        [scrollbar-color:var(--border)_transparent]
+                        [&::-webkit-scrollbar]:w-2
+                        [&::-webkit-scrollbar]:h-2
+                        [&::-webkit-scrollbar-thumb]:rounded-full
+                        [&::-webkit-scrollbar-thumb]:bg-border
+                        [&::-webkit-scrollbar-thumb:hover]:bg-muted-foreground
+                    "
+                >
+
+                    {
+                        image_size && image_html && (
+                            <Stage
+                                width={image_size.width}
+                                height={image_size.height}
+                            >
+                                <Layer ref={layer_ref}>
+                                    <Image
+                                        image={image_html}
+                                        width={image_size.width}
+                                        height={image_size.height}
+                                        onPointerClick={(event) => {
+                                            const pos = event.target.getRelativePointerPosition();
+                                            if (!pos) return;
+                                            setPoints([ ...points,
+                                                {
+                                                    coords: [pos.x, pos.y], 
+                                                    type: selection_type
+                                                }
+                                            ]);
+                                        }}
+                                    />
+                                </Layer>
+
+                                <Layer>
+                                    {
+                                        points.map((point, idx) => (
+                                            <React.Fragment key={idx}>
+                                                <Line 
+                                                    points={[ 
+                                                        (layer_ref.current?.x() ?? 0) + point.coords[0] - 5, 
+                                                        (layer_ref.current?.y() ?? 0) + point.coords[1], 
+                                                        (layer_ref.current?.x() ?? 0) + point.coords[0] + 5, 
+                                                        (layer_ref.current?.y() ?? 0) + point.coords[1] 
+                                                    ]} 
+                                                    stroke={point.type === "positive" ? "green" : "red"}
+                                                    strokeWidth={2}
+                                                    opacity={0.5}
+                                                />
+                                                <Line 
+                                                    points={[
+                                                        (layer_ref.current?.x() ?? 0) + point.coords[0], 
+                                                        (layer_ref.current?.y() ?? 0) + point.coords[1] - 5, 
+                                                        (layer_ref.current?.x() ?? 0) + point.coords[0], 
+                                                        (layer_ref.current?.y() ?? 0) + point.coords[1] + 5 
+                                                    ]} 
+                                                    stroke={point.type === "positive" ? "green" : "red"}  
+                                                    strokeWidth={2}
+                                                    opacity={0.5}
+                                                />
+                                            </React.Fragment>
+                                        ))
+                                    }
+                                </Layer>
+                            </Stage>
+                        )
+                    }
+                </div>
+
+            </AspectRatio>
+
+        </div>
 
     )
 
