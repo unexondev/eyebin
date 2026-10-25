@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 
-import { Stage, Layer, Image, Circle, Line } from "react-konva"
+import { Stage, Layer, Image, Line, Rect } from "react-konva"
 import Konva from "konva";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { Button } from "@/components/ui/button";
@@ -10,15 +10,22 @@ import { Toggle } from "@/components/ui/toggle"
 import { MdOutlineZoomIn } from "react-icons/md";
 import { MdOutlineZoomOut } from "react-icons/md";
 import { FaPlus, FaMinus, FaTrashAlt } from "react-icons/fa";
+import { PiSelectionBold } from "react-icons/pi";
 
 import type { Point } from "@/lib/defs";
 
 
 export default function AnnotationPanel({ image_url } : { image_url : string }) {
 
+    interface SelectionCoords {
+        start: [number, number],
+        current: [number, number]
+    };
+
     const [image_html, setImageHtml] = useState<HTMLImageElement | undefined>(undefined);
-    const [points, setPoints] = useState<Point[]>([ { coords: [100, 100], type: "positive" } ]);
-    const [selection_type, setSelectionType] = useState<"positive" | "negative">("positive");
+    const [points, setPoints] = useState<Point[]>([]);
+    const [selection_type, setSelectionType] = useState<"positive" | "negative" | "clear">("positive");
+    const [select_coords, setSelectCoords] = useState<SelectionCoords | null>(null);
 
     const [container_size, setContainerSize] = useState({
         width: 0,
@@ -126,6 +133,11 @@ export default function AnnotationPanel({ image_url } : { image_url : string }) 
                     <Toggle className="flex-1" aria-label="Negative selection" pressed={selection_type === "negative"} onPressedChange={(pressed) => pressed && setSelectionType("negative")}>
                         <FaMinus /> Negative points
                     </Toggle>
+                </div>
+                <div className="flex flex-row gap-3 flex-1">
+                    <Toggle className="flex-1" aria-label="Clear selection" pressed={selection_type === "clear"} onPressedChange={(pressed) => pressed && setSelectionType("clear")}>
+                        <PiSelectionBold /> Clear selection
+                    </Toggle>
                     <Button variant="outline" className="flex-1" onClick={() => setPoints([])}>
                         <FaTrashAlt /> Clear all points
                     </Button>
@@ -159,6 +171,7 @@ export default function AnnotationPanel({ image_url } : { image_url : string }) 
                                         width={image_size.width}
                                         height={image_size.height}
                                         onPointerClick={(event) => {
+                                            if (selection_type !== "positive" && selection_type !== "negative") return;
                                             const pos = event.target.getRelativePointerPosition();
                                             if (!pos) return;
                                             setPoints([ ...points,
@@ -167,6 +180,42 @@ export default function AnnotationPanel({ image_url } : { image_url : string }) 
                                                     type: selection_type
                                                 }
                                             ]);
+                                        }}
+                                        onPointerDown={(event) => {
+                                            // sanity check
+                                            if (selection_type !== "clear") return;
+                                            const pos = event.target.getRelativePointerPosition();
+                                            if (!pos) return;
+                                            // set pointer capture
+                                            event.target.setPointerCapture(event.pointerId);
+                                            // initialize start coord of selection
+                                            setSelectCoords({
+                                                start: [pos.x, pos.y], 
+                                                current: [pos.x, pos.y] 
+                                            });
+                                        }}
+                                        onPointerMove={(event) => {
+                                            if (!select_coords) return;
+                                            const pos = event.target.getRelativePointerPosition();
+                                            if (!pos) return;
+                                            setSelectCoords({ 
+                                                ...select_coords, 
+                                                current: [pos.x, pos.y] 
+                                            });      
+                                        }}
+                                        onLostPointerCapture={() => {
+                                            if (!select_coords) return;
+                                            // remove the points inside the area
+                                            setPoints((points_prev) => points_prev.filter((point) => {
+                                                // check if point is inside the area
+                                                const point_coords = point.coords;
+                                                const cmp = (a: number, b: number) => a - b;
+                                                const [ x_left, x_right ] = [ select_coords.start[0], select_coords.current[0] ].sort(cmp);
+                                                const [ y_low, y_high ] = [ select_coords.start[1], select_coords.current[1] ].sort(cmp);
+                                                return point_coords[0] < x_left || point_coords[0] > x_right || point_coords[1] < y_low || point_coords[1] > y_high;
+                                            }));
+                                            // reset coords of selection
+                                            setSelectCoords(null);
                                         }}
                                     />
                                 </Layer>
@@ -201,6 +250,24 @@ export default function AnnotationPanel({ image_url } : { image_url : string }) 
                                         ))
                                     }
                                 </Layer>
+
+                                {
+                                    select_coords ? (
+                                        <Layer>
+
+                                            <Rect
+                                                x={(layer_ref.current?.x() ?? 0) + select_coords.start[0]}
+                                                y={(layer_ref.current?.y() ?? 0) + select_coords.start[1]}
+                                                width={select_coords.current[0] - select_coords.start[0]}
+                                                height={select_coords.current[1] - select_coords.start[1]}
+                                                fill="white"
+                                                opacity={0.5}
+                                            />
+                                                
+                                        </Layer>
+                                    ) : null
+                                }
+
                             </Stage>
                         )
                     }
