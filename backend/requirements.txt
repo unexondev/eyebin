@@ -1,6 +1,11 @@
-fastapi[standart]
+fastapi[standard]
 uvicorn
+python-multipart
 pillow
+numpy
+torch
 psutil
 nvidia-ml-py # for Nvidia GPUs
 amdsmi # for AMD GPUs
+pytest
+httpx

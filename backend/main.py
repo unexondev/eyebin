@@ -15,40 +15,58 @@ logging.basicConfig(
 # FastAPI
 from fastapi import FastAPI
 from .routers import (
+    annotation,
+    metrics,
+    models,
     sensor,
     stream,
-    metrics
-    )
+    training,
+)
 
 
-# utils
+# utils & training services
+from .training.factory import MaskService
+from .training.registry import ModelRegistry
+from .training.trainer import TrainingManager
 from .util.broadcast import BroadcastManager, BroadcastOptions
 from .util.encoder import JPEGEncoder
 
+
 # lifespan definition
 @asynccontextmanager
-async def lifespan(app : FastAPI):
-    
+async def lifespan(app: FastAPI):
+    loop = asyncio.get_running_loop()
+
     # initialization
     app.state.broadcast_manager = BroadcastManager(
         options=BroadcastOptions(),
-        event_loop=asyncio.get_running_loop(),
-        encoder=JPEGEncoder(quality=100) # TODO make quality env variable
-        )
-    
+        event_loop=loop,
+        encoder=JPEGEncoder(quality=100),  # TODO make quality env variable
+    )
+    app.state.model_registry = ModelRegistry()
+    app.state.training_manager = TrainingManager(
+        registry=app.state.model_registry,
+        event_loop=loop,
+    )
+    app.state.mask_service = MaskService()
+
     yield
-    
+
     # cleanup
-    pass
+    app.state.training_manager.shutdown(wait=False)
+    app.state.broadcast_manager.unmount_all()
 
 
 # define app
 app = FastAPI(
     lifespan=lifespan
-    )
+)
 
 
 # Router definitions
 app.include_router(sensor.router, prefix="/api")
 app.include_router(stream.router, prefix="/api")
 app.include_router(metrics.router, prefix="/api")
+app.include_router(annotation.router, prefix="/api")
+app.include_router(models.router, prefix="/api")
+app.include_router(training.router, prefix="/api")
