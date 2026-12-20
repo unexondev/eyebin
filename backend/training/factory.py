@@ -33,6 +33,19 @@ def _ensure_sam2_on_path() -> None:
             sys.path.insert(0, sam2_str)
 
 
+def _ensure_sam2_torch_compat() -> None:
+    """
+    PyTorch 2.16+ removed `torch.jit.script`, which `third_party/sam2`'s
+    `SAM2Transforms.__init__` still invokes on a plain `nn.Sequential(Resize, Normalize)`.
+    Provide a safe eager passthrough when `torch.jit.script` is absent so SAM-2 runs
+    without modifying the upstream submodule.
+    """
+    import torch
+
+    if not hasattr(torch.jit, "script"):
+        torch.jit.script = lambda obj, *args, **kwargs: obj  # type: ignore[attr-defined]
+
+
 @dataclass
 class MaskFactoryOptions:
     refine_iteratively: bool = True
@@ -80,6 +93,7 @@ class MaskFactory:
         logit_init: NDArray | None = None,
     ):
         _ensure_sam2_on_path()
+        _ensure_sam2_torch_compat()
         from sam2.sam2_image_predictor import SAM2ImagePredictor
 
         self.model = model

@@ -85,6 +85,20 @@ def test_mask_service_logs_warning_when_using_mock_generator(caplog):
     assert any("Generating mask with MockMaskGenerator" in msg for msg in messages)
 
 
+def test_sam2_torch_jit_script_compat_shim(monkeypatch):
+    import torch
+    from ..training.factory import _ensure_sam2_torch_compat
+
+    monkeypatch.delattr(torch.jit, "script", raising=False)
+    assert not hasattr(torch.jit, "script")
+
+    _ensure_sam2_torch_compat()
+    assert hasattr(torch.jit, "script")
+
+    sentinel = object()
+    assert torch.jit.script(sentinel) is sentinel
+
+
 def test_mask_service_rejects_empty_points_and_clamps_bounds():
     service = MaskService(generator=MockMaskGenerator())
     img = np.zeros((64, 64, 3), dtype=np.uint8)

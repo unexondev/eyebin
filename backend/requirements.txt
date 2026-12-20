@@ -4,6 +4,10 @@ python-multipart
 pillow
 numpy
 torch
+torchvision
+hydra-core
+iopath
+tqdm
 psutil
 nvidia-ml-py # for Nvidia GPUs
 amdsmi # for AMD GPUs
