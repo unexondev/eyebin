@@ -74,6 +74,18 @@ export default function StreamPanel({
 
     const socket = useRef<WebSocket | null>(null);
     const overlaySocket = useRef<WebSocket | null>(null);
+    const isStoppingRef = useRef<boolean>(false);
+
+    function closeSocketQuietly(ws: WebSocket | null) {
+        if (!ws) return;
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        if (ws.readyState < WebSocket.CLOSING) {
+            ws.close();
+        }
+    }
 
     const [image_data, setImageData] = useState<ImageData | undefined>(undefined);
 
@@ -141,6 +153,23 @@ export default function StreamPanel({
 
     async function stopStream() {
         appActions.setLoading();
+        isStoppingRef.current = true;
+
+        // Close active WebSockets cleanly before stopping the backend stream
+        // so teardown never triggers spurious connection error toasts.
+        closeSocketQuietly(socket.current);
+        socket.current = null;
+        closeSocketQuietly(overlaySocket.current);
+        overlaySocket.current = null;
+
+        setImageData((prev) => {
+            if (prev) URL.revokeObjectURL(prev.image_url);
+            return undefined;
+        });
+        setOverlayState((prev) => {
+            if (prev) URL.revokeObjectURL(prev.mask_url);
+            return null;
+        });
 
         try {
             await api.post<StatusResponse>("/stream/stop", {
@@ -159,6 +188,7 @@ export default function StreamPanel({
                 appActions.pushError("An unexpected error occurred.");
             }
         } finally {
+            isStoppingRef.current = false;
             loadSensors();
         }
     }
@@ -208,6 +238,9 @@ export default function StreamPanel({
     useEffect(() => {
         if (!active_stream_id) return;
 
+        let disposed = false;
+        let hasOpened = false;
+
         const params = new URLSearchParams({
             id: active_stream_id,
         }).toString();
@@ -218,6 +251,8 @@ export default function StreamPanel({
         ws.binaryType = "blob";
 
         ws.onclose = () => {
+            if (disposed) return;
+
             setImageData((prev) => {
                 if (prev) {
                     URL.revokeObjectURL(prev.image_url);
@@ -225,24 +260,30 @@ export default function StreamPanel({
                 return undefined;
             });
 
-            appActions.pushNotification(
-                "Connection with the stream provider has been closed."
-            );
+            if (hasOpened && !isStoppingRef.current) {
+                appActions.pushNotification(
+                    "Connection with the stream provider has been closed."
+                );
+            }
         };
 
         ws.onerror = () => {
+            if (disposed || isStoppingRef.current) return;
             appActions.pushError(
                 "An error occured while communicating with the stream provider."
             );
         };
 
         ws.onopen = () => {
+            if (disposed) return;
+            hasOpened = true;
             appActions.pushNotification(
                 "Connection established with the stream provider."
             );
         };
 
         ws.onmessage = (event) => {
+            if (disposed) return;
             const url = URL.createObjectURL(event.data);
             setImageData((prev) => {
                 if (prev) {
@@ -256,7 +297,11 @@ export default function StreamPanel({
         };
 
         return () => {
-            if (ws.readyState < WebSocket.CLOSING) ws.close();
+            disposed = true;
+            closeSocketQuietly(ws);
+            if (socket.current === ws) {
+                socket.current = null;
+            }
         };
     }, [active_stream_id]);
 
@@ -269,6 +314,8 @@ export default function StreamPanel({
             });
             return;
         }
+
+        let disposed = false;
 
         const initialThreshold =
             (Array.isArray(overlay_threshold)
@@ -286,6 +333,7 @@ export default function StreamPanel({
         ));
 
         ws.onmessage = (event) => {
+            if (disposed) return;
             try {
                 const payload = JSON.parse(event.data) as LiveStreamPredictionFrame;
                 const maskBlob = base64ToBlob(payload.mask_base64, "image/png");
@@ -307,10 +355,12 @@ export default function StreamPanel({
         };
 
         ws.onerror = () => {
+            if (disposed || isStoppingRef.current) return;
             appActions.pushError("Live U-Net overlay stream encountered an error.");
         };
 
         ws.onclose = () => {
+            if (disposed) return;
             setOverlayState((prev) => {
                 if (prev) URL.revokeObjectURL(prev.mask_url);
                 return null;
@@ -318,8 +368,11 @@ export default function StreamPanel({
         };
 
         return () => {
-            if (ws.readyState < WebSocket.CLOSING) ws.close();
-            overlaySocket.current = null;
+            disposed = true;
+            closeSocketQuietly(ws);
+            if (overlaySocket.current === ws) {
+                overlaySocket.current = null;
+            }
         };
     }, [active_stream_id, overlay_model_id]);
 
