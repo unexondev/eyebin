@@ -1,5 +1,5 @@
 import axios from "axios";
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 
 import { api } from "@/lib/api";
@@ -10,6 +10,7 @@ import {
     createSnapshot,
     ssdb,
 } from "@/lib/db";
+import type { Snapshot } from "@/lib/db";
 import type { AppActions, MaskGenerationResponse, Point } from "@/lib/defs";
 
 import {
@@ -53,6 +54,67 @@ interface FramesPanelProps {
     appActions: AppActions;
 }
 
+const SnapshotGrid = React.memo(function SnapshotGrid({
+    snapshots,
+    imageUrls,
+    onSelect,
+}: {
+    snapshots: Snapshot[];
+    imageUrls: string[];
+    onSelect: (idx: number) => void;
+}) {
+    return (
+        <div className="grid grid-cols-1 @md:grid-cols-2 gap-4">
+            {snapshots.map((snapshot, idx) => (
+                <Attachment
+                    key={snapshot.id}
+                    orientation="horizontal"
+                    className="w-full"
+                >
+                    <AttachmentMedia variant="image">
+                        <img
+                            src={imageUrls[idx]}
+                            alt={`${snapshot.sensor.device_name} - ${snapshot.sensor.device_serial_number}`}
+                        />
+                    </AttachmentMedia>
+
+                    <AttachmentContent>
+                        <AttachmentTitle>
+                            {snapshot.sensor.device_name}
+                        </AttachmentTitle>
+                        <AttachmentDescription>
+                            {new Date(snapshot.timestamp).toLocaleString()}
+                        </AttachmentDescription>
+                    </AttachmentContent>
+
+                    <AttachmentActions>
+                        <AttachmentAction
+                            aria-label={`Remove ${snapshot.id}`}
+                            onClick={() => {
+                                ssdb.snapshots.delete(snapshot.id);
+                            }}
+                        >
+                            <MdDeleteOutline />
+                        </AttachmentAction>
+                    </AttachmentActions>
+
+                    <AttachmentTrigger
+                        render={
+                            <a
+                                href=""
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    onSelect(idx);
+                                }}
+                            />
+                        }
+                    />
+                </Attachment>
+            ))}
+        </div>
+    );
+});
+
 export default function FramesPanel({ appActions }: FramesPanelProps) {
     const snapshots = useLiveQuery(() =>
         ssdb.snapshots.orderBy("timestamp").reverse().toArray()
@@ -73,6 +135,7 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
     const [mask_preview_url, setMaskPreviewUrl] = useState<string | null>(null);
     const [mask_score, setMaskScore] = useState<number | null>(null);
     const [mask_coverage, setMaskCoverage] = useState<number | null>(null);
+    const [mask_generator, setMaskGenerator] = useState<"sam2" | "mock" | null>(null);
     const [is_generating_mask, setIsGeneratingMask] = useState<boolean>(false);
 
     // Target dataset selection inside annotation modal
@@ -113,12 +176,18 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
         setMaskBlob(null);
         setMaskScore(null);
         setMaskCoverage(null);
+        setMaskGenerator(null);
         setQuickDatasetName("");
     }
 
     function closeDialog() {
         resetAnnotationState();
         setImageIdxSelected(null);
+    }
+
+    function handleSelectSnapshot(idx: number) {
+        resetAnnotationState();
+        setImageIdxSelected(idx);
     }
 
     async function handleUploadImage(event: React.ChangeEvent<HTMLInputElement>) {
@@ -176,8 +245,9 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
             setMaskBlob(base64ToBlob(res.data.mask_base64, "image/png"));
             setMaskScore(res.data.score);
             setMaskCoverage(res.data.coverage_ratio);
+            setMaskGenerator(res.data.generator ?? "sam2");
             appActions.pushNotification(
-                `Mask generated (coverage: ${(res.data.coverage_ratio * 100).toFixed(1)}%).`
+                `Mask generated via ${(res.data.generator ?? "sam2").toUpperCase()} (coverage: ${(res.data.coverage_ratio * 100).toFixed(1)}%).`
             );
         } catch (error: unknown) {
             if (axios.isAxiosError(error)) {
@@ -255,55 +325,11 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
 
             <ScrollArea className="flex-1 min-h-0 px-5">
                 {snapshots && snapshots.length > 0 ? (
-                    <div className="grid grid-cols-1 @md:grid-cols-2 gap-4">
-                        {snapshots.map((snapshot, idx) => (
-                            <Attachment
-                                key={snapshot.id}
-                                orientation="horizontal"
-                                className="w-full"
-                            >
-                                <AttachmentMedia variant="image">
-                                    <img
-                                        src={image_urls[idx]}
-                                        alt={`${snapshot.sensor.device_name} - ${snapshot.sensor.device_serial_number}`}
-                                    />
-                                </AttachmentMedia>
-
-                                <AttachmentContent>
-                                    <AttachmentTitle>
-                                        {snapshot.sensor.device_name}
-                                    </AttachmentTitle>
-                                    <AttachmentDescription>
-                                        {new Date(snapshot.timestamp).toLocaleString()}
-                                    </AttachmentDescription>
-                                </AttachmentContent>
-
-                                <AttachmentActions>
-                                    <AttachmentAction
-                                        aria-label={`Remove ${snapshot.id}`}
-                                        onClick={() => {
-                                            ssdb.snapshots.delete(snapshot.id);
-                                        }}
-                                    >
-                                        <MdDeleteOutline />
-                                    </AttachmentAction>
-                                </AttachmentActions>
-
-                                <AttachmentTrigger
-                                    render={
-                                        <a
-                                            href=""
-                                            onClick={(e) => {
-                                                e.preventDefault();
-                                                resetAnnotationState();
-                                                setImageIdxSelected(idx);
-                                            }}
-                                        />
-                                    }
-                                />
-                            </Attachment>
-                        ))}
-                    </div>
+                    <SnapshotGrid
+                        snapshots={snapshots}
+                        imageUrls={image_urls}
+                        onSelect={handleSelectSnapshot}
+                    />
                 ) : (
                     <div className="flex flex-col items-center justify-center h-48 text-muted-foreground text-sm">
                         No snapshots captured yet. Capture a frame from the active sensor or upload an image below.
@@ -355,13 +381,13 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
                         ) : null}
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+                    <DialogFooter className="flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2">
                             <Select
                                 value={target_dataset_id}
                                 onValueChange={setTargetDatasetId}
                             >
-                                <SelectTrigger className="w-52">
+                                <SelectTrigger className="w-48 bg-background">
                                     <SelectValue placeholder="Target Dataset">
                                         {selectedDataset?.name}
                                     </SelectValue>
@@ -377,7 +403,7 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
                                 </SelectContent>
                             </Select>
 
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                                 <input
                                     type="text"
                                     value={quick_dataset_name}
@@ -397,14 +423,21 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
                             </div>
 
                             {mask_score !== null && mask_coverage !== null ? (
-                                <span className="text-xs px-2.5 py-1 rounded bg-green-950/60 border border-green-800 text-green-200">
-                                    Score: {(mask_score * 100).toFixed(0)}% • Coverage:{" "}
+                                <span
+                                    className={`text-xs px-2.5 py-1 rounded border ${
+                                        mask_generator === "mock"
+                                            ? "bg-amber-950/60 border-amber-800 text-amber-200"
+                                            : "bg-green-950/60 border-green-800 text-green-200"
+                                    }`}
+                                >
+                                    {mask_generator === "mock" ? "MOCK MASK" : "SAM-2"} • Score:{" "}
+                                    {(mask_score * 100).toFixed(0)}% • Coverage:{" "}
                                     {(mask_coverage * 100).toFixed(1)}%
                                 </span>
                             ) : null}
                         </div>
 
-                        <DialogFooter className="sm:justify-end gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                             <DialogClose
                                 render={
                                     <Button variant="outline" onClick={closeDialog}>
@@ -419,7 +452,7 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
                                     onClick={() => handleGenerateMask(true)}
                                     disabled={is_generating_mask || points.length === 0}
                                 >
-                                    <FaUndo /> Reset & Regenerate
+                                    <FaUndo /> Reset &amp; Regenerate
                                 </Button>
                             ) : null}
                             <Button
@@ -442,8 +475,8 @@ export default function FramesPanel({ appActions }: FramesPanelProps) {
                             >
                                 <FaSave /> Save to Dataset
                             </Button>
-                        </DialogFooter>
-                    </div>
+                        </div>
+                    </DialogFooter>
                 </DialogContent>
             </Dialog>
         </div>

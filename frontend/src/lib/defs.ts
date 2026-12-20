@@ -224,6 +224,7 @@ export interface MaskGenerationResponse {
     height: number;
     score: number;
     coverage_ratio: number;
+    generator?: "sam2" | "mock";
 }
 
 // Models & Live Training
