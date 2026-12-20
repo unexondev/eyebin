@@ -108,6 +108,16 @@ class ModelPredictionResponse(BaseModel):
     threshold: float
 
 
+class LiveStreamPredictionFrame(BaseModel):
+    model_id: UUID
+    model_name: str
+    model_version: int
+    mask_base64: str
+    coverage_ratio: float = Field(ge=0.0, le=1.0)
+    inference_ms: float
+    threshold: float
+
+
 class EpochMetricsModel(BaseModel):
     epoch: int
     total_epochs: int

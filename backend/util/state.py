@@ -18,6 +18,10 @@ def model_registry_from_request(request: Request) -> ModelRegistry:
     return request.app.state.model_registry
 
 
+def model_registry_from_websocket(socket: WebSocket) -> ModelRegistry:
+    return socket.app.state.model_registry
+
+
 def training_manager_from_request(request: Request) -> TrainingManager:
     return request.app.state.training_manager
 
