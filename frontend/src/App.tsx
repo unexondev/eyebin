@@ -126,6 +126,12 @@ export function App() {
 	// navigation states
 	const [left_panel_selected, setLeftPanel] = useState(LeftPanelOptions.stream)
 	const [right_panel_selected, setRightPanel] = useState(RightPanelOptions.frames)
+	const [dataset_for_training, setDatasetForTraining] = useState<string | null>(null)
+
+	function handleTrainDataset(datasetId: string) {
+		setDatasetForTraining(datasetId)
+		setRightPanel(RightPanelOptions.models)
+	}
 
 	let left_panel;
 	let right_panel;
@@ -149,15 +155,15 @@ export function App() {
 	switch (right_panel_selected) {
 
 		case RightPanelOptions.frames:
-			right_panel = <FramesPanel/>
+			right_panel = <FramesPanel appActions={appActions}/>
 			break
 
 		case RightPanelOptions.dataset:
-			right_panel = <DatasetPanel/>
+			right_panel = <DatasetPanel appActions={appActions} onTrainDataset={handleTrainDataset}/>
 			break
 
 		case RightPanelOptions.models:
-			right_panel = <ModelsPanel/>
+			right_panel = <ModelsPanel appActions={appActions} preselectedDatasetId={dataset_for_training}/>
 			break
 
 		case RightPanelOptions.scripts:
