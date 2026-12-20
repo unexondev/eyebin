@@ -411,11 +411,13 @@ class TrainingManager:
 
                     optimizer.zero_grad()
 
-                    # BatchNorm2d requires >1 sample per batch in training mode.
-                    # For single-sample live-training batches, temporarily put BN in eval mode
-                    # while keeping all Conv2d parameters trainable.
-                    single_sample_batch = batch_imgs.shape[0] == 1
-                    if single_sample_batch:
+                    # BatchNorm2d only fails if N * H * W <= 1 (1x1 spatial feature maps).
+                    # For normal image tensors (H, W >= 16), keeping BN in train mode even for
+                    # single-sample batches lets activations normalize and running stats adapt.
+                    spatial_degenerate = (
+                        batch_imgs.shape[0] * batch_imgs.shape[2] * batch_imgs.shape[3] <= 1
+                    )
+                    if spatial_degenerate:
                         _set_batchnorm_eval(model)
 
                     outputs = model(batch_imgs)
@@ -423,7 +425,7 @@ class TrainingManager:
                     loss.backward()
                     optimizer.step()
 
-                    if single_sample_batch:
+                    if spatial_degenerate:
                         model.train()
 
                     with torch.no_grad():
@@ -489,7 +491,22 @@ class TrainingManager:
                 self._finish_cancelled(job)
                 return
 
-            final_state = best_state if best_state is not None else model.state_dict()
+            if best_state is not None:
+                model.load_state_dict(best_state)
+
+            # Calibrate BatchNorm2d running stats across the training set so eval-mode
+            # inference matches training predictions accurately even after short live-training runs.
+            _calibrate_batchnorm_stats(
+                model=model,
+                img_tensors=img_tensors,
+                indices=train_indices,
+                batch_size=params.batch_size,
+                device=self._device,
+            )
+
+            final_state = {
+                k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+            }
             completed_iso = _utc_now_iso()
             last_metrics = job.snapshot.history[-1]
             run_summary = TrainingRunSummary(
@@ -607,3 +624,33 @@ def _set_batchnorm_eval(module: nn.Module) -> None:
     for m in module.modules():
         if isinstance(m, nn.modules.batchnorm._BatchNorm):
             m.eval()
+
+
+def _calibrate_batchnorm_stats(
+    model: nn.Module,
+    img_tensors: list[torch.Tensor],
+    indices: list[int],
+    batch_size: int,
+    device: torch.device,
+) -> None:
+    """Recompute exact BatchNorm2d running mean/var over training samples before saving."""
+    bn_layers = [m for m in model.modules() if isinstance(m, nn.BatchNorm2d)]
+    if not bn_layers or not indices:
+        return
+
+    saved_momenta = [bn.momentum for bn in bn_layers]
+    for bn in bn_layers:
+        bn.reset_running_stats()
+        bn.momentum = None  # cumulative moving average
+
+    model.train()
+    try:
+        with torch.no_grad():
+            for batch_start in range(0, len(indices), max(1, batch_size)):
+                batch_ids = indices[batch_start : batch_start + max(1, batch_size)]
+                batch_imgs = torch.stack([img_tensors[i] for i in batch_ids]).to(device)
+                model(batch_imgs)
+    finally:
+        for bn, momentum in zip(bn_layers, saved_momenta):
+            bn.momentum = momentum
+        model.eval()
