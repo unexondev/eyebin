@@ -18,3 +18,4 @@ class MaskGenerationResponse(BaseModel):
     height: int
     score: float
     coverage_ratio: float = Field(ge=0.0, le=1.0)
+    generator: Literal["sam2", "mock"] = "sam2"

@@ -6,8 +6,9 @@ import hashlib
 import logging
 import os
 import pathlib
+import sys
 from threading import RLock
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 import numpy as np
@@ -21,6 +22,15 @@ path = pathlib.Path(__file__)
 dir_prj = path.parents[2]
 dir_ckpts = dir_prj.joinpath("checkpoints/")
 dir_cfgs = dir_prj.joinpath("configs/")
+dir_sam2_pkg = dir_prj.joinpath("third_party", "sam2")
+
+
+def _ensure_sam2_on_path() -> None:
+    """Allow importing the vendored `third_party/sam2` package without editable install."""
+    if dir_sam2_pkg.is_dir():
+        sam2_str = str(dir_sam2_pkg)
+        if sam2_str not in sys.path:
+            sys.path.insert(0, sam2_str)
 
 
 @dataclass
@@ -30,6 +40,7 @@ class MaskFactoryOptions:
 
 
 PointCoords = list[tuple[int, int]]
+MaskGeneratorKind = Literal["sam2", "mock"]
 
 
 @dataclass(frozen=True)
@@ -38,10 +49,13 @@ class MaskPrediction:
     score: float
     coverage_ratio: float
     logits: NDArray[np.float32] | None = None
+    generator: MaskGeneratorKind = "sam2"
 
 
 class MaskGenerator(Protocol):
     """Pluggable interface for interactive point-prompted mask generation."""
+
+    kind: MaskGeneratorKind
 
     def predict(
         self,
@@ -49,6 +63,7 @@ class MaskGenerator(Protocol):
         include_points: PointCoords,
         exclude_points: PointCoords,
         logit_init: NDArray[np.float32] | None = None,
+        image_digest: str | None = None,
     ) -> MaskPrediction:
         ...
 
@@ -64,6 +79,7 @@ class MaskFactory:
         options: MaskFactoryOptions,
         logit_init: NDArray | None = None,
     ):
+        _ensure_sam2_on_path()
         from sam2.sam2_image_predictor import SAM2ImagePredictor
 
         self.model = model
@@ -72,6 +88,7 @@ class MaskFactory:
         self.logit_max = logit_init
         self.mask: NDArray[np.bool_] | None = None
         self.score: float = 0.0
+        self._encoded_image_digest: str | None = None
 
     @classmethod
     def create(
@@ -89,6 +106,7 @@ class MaskFactory:
             ckpt_name_or_path: Name or full path of the checkpoint file located in `<PROJECTROOT>/checkpoints/`
             cfg_path: Path of the config file relative to the SAM-2 root directory, typically `configs/...`
         """
+        _ensure_sam2_on_path()
         import torch
         from sam2.build_sam import build_sam2
 
@@ -101,6 +119,11 @@ class MaskFactory:
             if is_abs_ckpt
             else str(dir_ckpts.joinpath(ckpt_name_or_path))
         )
+
+        if not pathlib.Path(resolved_ckpt).is_file():
+            raise FileNotFoundError(
+                f"SAM-2 checkpoint file not found at '{resolved_ckpt}'."
+            )
 
         sam2_model = build_sam2(
             ckpt_path=resolved_ckpt,
@@ -127,6 +150,7 @@ class MaskFactory:
         stream_data: NDArray[np.uint8],
         include_points: PointCoords,
         exclude_points: PointCoords,
+        image_digest: str | None = None,
         **predict_options,
     ) -> NDArray[np.bool_] | None:
         """
@@ -135,11 +159,16 @@ class MaskFactory:
         prd = self.predictor
         opts = self.opts
 
-        ndarr_pts = np.array(include_points + exclude_points, dtype=np.float32)
-        if ndarr_pts.size <= 0:
+        total_points = len(include_points) + len(exclude_points)
+        if total_points <= 0:
             return None
 
-        prd.set_image(stream_data)
+        ndarr_pts = np.array(include_points + exclude_points, dtype=np.float32)
+
+        # Skip expensive SAM-2 image encoder when refining the same image
+        if image_digest is None or image_digest != self._encoded_image_digest:
+            prd.set_image(np.ascontiguousarray(stream_data))
+            self._encoded_image_digest = image_digest
 
         ndarr_labels = np.concatenate(
             [
@@ -147,6 +176,13 @@ class MaskFactory:
                 np.zeros(len(exclude_points), dtype=np.int32),
             ]
         )
+
+        # SAM-2 recommendation: multimask_output=True only for a single ambiguous first click;
+        # use multimask_output=False once multiple points or prior logits disambiguate the object.
+        if "multimask_output" not in predict_options:
+            predict_options["multimask_output"] = (
+                total_points == 1 and self.logit_max is None
+            )
 
         masks, scores, logits = prd.predict(
             point_coords=ndarr_pts,
@@ -157,7 +193,7 @@ class MaskFactory:
 
         idx_best = int(np.argmax(scores))
         mask_max: NDArray[np.float32] = masks[idx_best]
-        self.mask = mask_max.astype(np.bool_)
+        self.mask = (mask_max > 0.0).astype(np.bool_)
         self.score = float(scores[idx_best])
 
         if opts.refine_iteratively:
@@ -168,6 +204,8 @@ class MaskFactory:
 
 class SAM2MaskGenerator:
     """Lazy-loading, thread-safe adapter over `MaskFactory`."""
+
+    kind: MaskGeneratorKind = "sam2"
 
     def __init__(
         self,
@@ -185,6 +223,22 @@ class SAM2MaskGenerator:
         self._lock = RLock()
         self._factory: MaskFactory | None = None
 
+    def is_available(self) -> bool:
+        """Return True if the SAM-2 package and configured checkpoint file exist."""
+        _ensure_sam2_on_path()
+        try:
+            import sam2  # noqa: F401
+        except ImportError:
+            return False
+
+        is_abs_ckpt = pathlib.Path(self.ckpt_name_or_path).is_absolute()
+        resolved_ckpt = (
+            pathlib.Path(self.ckpt_name_or_path)
+            if is_abs_ckpt
+            else dir_ckpts.joinpath(self.ckpt_name_or_path)
+        )
+        return resolved_ckpt.is_file()
+
     def _ensure_loaded(self) -> MaskFactory:
         if self._factory is None:
             self._factory = MaskFactory.create(
@@ -201,11 +255,17 @@ class SAM2MaskGenerator:
         include_points: PointCoords,
         exclude_points: PointCoords,
         logit_init: NDArray[np.float32] | None = None,
+        image_digest: str | None = None,
     ) -> MaskPrediction:
         with self._lock:
             factory = self._ensure_loaded()
             factory.logit_max = logit_init
-            mask = factory.produce(image, include_points, exclude_points)
+            mask = factory.produce(
+                image,
+                include_points,
+                exclude_points,
+                image_digest=image_digest,
+            )
             if mask is None:
                 raise ValueError("At least one point is required to generate a mask.")
             return MaskPrediction(
@@ -217,14 +277,17 @@ class SAM2MaskGenerator:
                     if factory.logit_max is not None
                     else None
                 ),
+                generator="sam2",
             )
 
 
 class MockMaskGenerator:
     """
-    Lightweight deterministic mask generator used in `MOCK_MODE` and unit tests
-    when SAM-2 checkpoints or GPU are unavailable.
+    Lightweight deterministic mask generator used in explicit mock mask mode
+    or unit tests when SAM-2 checkpoints or GPU are unavailable.
     """
+
+    kind: MaskGeneratorKind = "mock"
 
     def __init__(self, radius_ratio: float = 0.14):
         self.radius_ratio = radius_ratio
@@ -235,6 +298,7 @@ class MockMaskGenerator:
         include_points: PointCoords,
         exclude_points: PointCoords,
         logit_init: NDArray[np.float32] | None = None,
+        image_digest: str | None = None,
     ) -> MaskPrediction:
         if not include_points and not exclude_points:
             raise ValueError("At least one point is required to generate a mask.")
@@ -265,6 +329,7 @@ class MockMaskGenerator:
             score=score,
             coverage_ratio=mask_coverage_ratio(mask),
             logits=logits,
+            generator="mock",
         )
 
 
@@ -272,12 +337,15 @@ class MockMaskGenerator:
 class _MaskSession:
     image_digest: str
     logits: NDArray[np.float32] | None = None
+    include_points: tuple[tuple[int, int], ...] = ()
+    exclude_points: tuple[tuple[int, int], ...] = ()
 
 
 class MaskService:
     """
     Thread-safe session manager for interactive point-based mask generation.
-    Preserves per-session logits so repeated clicks refine the same snapshot mask.
+    Preserves per-session logits only when points are refined monotonically;
+    resets logits automatically if any previous point was removed or changed.
     """
 
     def __init__(
@@ -286,15 +354,36 @@ class MaskService:
         max_sessions: int = 32,
     ):
         if generator is None:
+            backend_pref = os.getenv("EYEBIN_MASK_BACKEND", "auto").strip().lower()
             mock_mode = os.getenv("MOCK_MODE", "false").lower() == "true"
-            self._generator: MaskGenerator = (
-                MockMaskGenerator() if mock_mode else SAM2MaskGenerator()
-            )
+
+            if backend_pref == "mock":
+                self._generator: MaskGenerator = MockMaskGenerator()
+            elif backend_pref == "sam2":
+                self._generator = SAM2MaskGenerator()
+            else:
+                # "auto": always prefer real SAM-2 when available — even with MOCK_MODE=true
+                # (which is primarily for mocking camera sensors). Fall back to MockMaskGenerator
+                # only when MOCK_MODE=true and SAM-2/checkpoint is unavailable.
+                sam2_gen = SAM2MaskGenerator()
+                if sam2_gen.is_available() or not mock_mode:
+                    self._generator = sam2_gen
+                else:
+                    logger.warning(
+                        "SAM-2 package or checkpoint unavailable in MOCK_MODE; "
+                        "falling back to MockMaskGenerator."
+                    )
+                    self._generator = MockMaskGenerator()
         else:
             self._generator = generator
+
         self._max_sessions = max_sessions
         self._lock = RLock()
         self._sessions: OrderedDict[UUID, _MaskSession] = OrderedDict()
+
+    @property
+    def generator_kind(self) -> MaskGeneratorKind:
+        return self._generator.kind
 
     @staticmethod
     def _hash_image(image: NDArray[np.uint8]) -> str:
@@ -315,8 +404,17 @@ class MaskService:
             raise ValueError("At least one positive or negative point must be provided.")
 
         h, w = image.shape[:2]
-        clamped_inc = [(max(0, min(w - 1, int(round(x)))), max(0, min(h - 1, int(round(y))))) for x, y in include_points]
-        clamped_exc = [(max(0, min(w - 1, int(round(x)))), max(0, min(h - 1, int(round(y))))) for x, y in exclude_points]
+        clamped_inc = [
+            (max(0, min(w - 1, int(round(x)))), max(0, min(h - 1, int(round(y)))))
+            for x, y in include_points
+        ]
+        clamped_exc = [
+            (max(0, min(w - 1, int(round(x)))), max(0, min(h - 1, int(round(y)))))
+            for x, y in exclude_points
+        ]
+
+        inc_set = set(clamped_inc)
+        exc_set = set(clamped_exc)
 
         digest = self._hash_image(image)
         logit_init: NDArray[np.float32] | None = None
@@ -329,7 +427,13 @@ class MaskService:
                 and not reset_logits
                 and existing.image_digest == digest
             ):
-                logit_init = existing.logits
+                # Reuse prior logits only when the new point set is a superset of the
+                # previous points (true iterative refinement). If any point was removed
+                # or moved, start fresh so stale logits never fight the current points.
+                prev_inc = set(existing.include_points)
+                prev_exc = set(existing.exclude_points)
+                if prev_inc.issubset(inc_set) and prev_exc.issubset(exc_set):
+                    logit_init = existing.logits
                 self._sessions.move_to_end(resolved_id)
 
         prediction = self._generator.predict(
@@ -337,12 +441,15 @@ class MaskService:
             include_points=clamped_inc,
             exclude_points=clamped_exc,
             logit_init=logit_init,
+            image_digest=digest,
         )
 
         with self._lock:
             self._sessions[resolved_id] = _MaskSession(
                 image_digest=digest,
                 logits=prediction.logits,
+                include_points=tuple(clamped_inc),
+                exclude_points=tuple(clamped_exc),
             )
             self._sessions.move_to_end(resolved_id)
             while len(self._sessions) > self._max_sessions:

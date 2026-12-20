@@ -19,10 +19,10 @@ def test_mask_service_positive_negative_and_iterative_refinement():
     assert pred1.coverage_ratio > 0.0
     assert service.active_session_count() == 1
 
-    # 2. Iterative refinement on same session with negative point carves out center
+    # 2. Iterative refinement on same session (superset of points + negative point carves out center)
     sid2, pred2 = service.generate_mask(
         image=img,
-        include_points=[],
+        include_points=[(50, 50)],
         exclude_points=[(50, 50)],
         session_id=sid,
     )
@@ -30,19 +30,46 @@ def test_mask_service_positive_negative_and_iterative_refinement():
     assert pred2.mask[50, 50] is np.False_
     assert pred2.coverage_ratio < pred1.coverage_ratio
 
-    # 3. Resetting logits ignores prior region
-    _, pred3 = service.generate_mask(
+    # 3. Removing a previous point resets stale logits automatically
+    _, pred_removed = service.generate_mask(
         image=img,
         include_points=[(15, 15)],
         exclude_points=[],
         session_id=sid,
+    )
+    assert pred_removed.mask[15, 15] is np.True_
+    assert pred_removed.mask[50, 50] is np.False_
+
+    # 4. Explicit reset_logits also ignores prior region
+    _, pred3 = service.generate_mask(
+        image=img,
+        include_points=[(85, 85)],
+        exclude_points=[],
+        session_id=sid,
         reset_logits=True,
     )
-    assert pred3.mask[15, 15] is np.True_
-    assert pred3.mask[50, 50] is np.False_
+    assert pred3.mask[85, 85] is np.True_
+    assert pred3.mask[15, 15] is np.False_
 
     assert service.clear_session(sid) is True
     assert service.active_session_count() == 0
+
+
+def test_decode_image_bytes_applies_exif_orientation():
+    from io import BytesIO
+    from PIL import Image
+    from ..training.unet import decode_image_bytes
+
+    # Create a 60x30 landscape image with EXIF Orientation=6 (90 deg CW -> 30x60 portrait)
+    img = Image.new("RGB", (60, 30), color=(20, 40, 60))
+    exif = img.getexif()
+    exif[274] = 6  # Orientation: Rotate 90 CW
+    buf = BytesIO()
+    img.save(buf, format="JPEG", exif=exif)
+
+    decoded = decode_image_bytes(buf.getvalue())
+    assert decoded.shape == (60, 30, 3)  # height=60, width=30 after EXIF transpose
+    assert decoded.flags.writeable is True
 
 
 def test_mask_service_rejects_empty_points_and_clamps_bounds():

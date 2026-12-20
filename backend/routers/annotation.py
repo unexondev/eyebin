@@ -101,6 +101,7 @@ async def generate_mask(
         height=height,
         score=pred.score,
         coverage_ratio=pred.coverage_ratio,
+        generator=pred.generator,
     )
 
 

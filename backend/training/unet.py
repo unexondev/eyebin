@@ -7,7 +7,7 @@ from uuid import UUID
 
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image
+from PIL import Image, ImageOps
 import torch
 import torch.nn as nn
 
@@ -122,15 +122,20 @@ def dice_coefficient(
 
 
 def decode_image_bytes(data: bytes) -> NDArray[np.uint8]:
-    """Decode encoded image bytes (JPEG/PNG/etc.) into an RGB uint8 HxWx3 array."""
+    """
+    Decode encoded image bytes (JPEG/PNG/etc.) into a writable RGB uint8 HxWx3 array,
+    applying EXIF orientation so pixel coordinates match browser rendering 1:1.
+    """
     with Image.open(BytesIO(data)) as img:
-        return np.asarray(img.convert("RGB"), dtype=np.uint8)
+        oriented = ImageOps.exif_transpose(img)
+        return np.array(oriented.convert("RGB"), dtype=np.uint8, copy=True)
 
 
 def decode_mask_bytes(data: bytes) -> NDArray[np.uint8]:
-    """Decode encoded mask bytes into a grayscale uint8 HxW array."""
+    """Decode encoded mask bytes into a writable grayscale uint8 HxW array."""
     with Image.open(BytesIO(data)) as img:
-        return np.asarray(img.convert("L"), dtype=np.uint8)
+        oriented = ImageOps.exif_transpose(img)
+        return np.array(oriented.convert("L"), dtype=np.uint8, copy=True)
 
 
 def encode_mask_png(mask: NDArray[np.bool_] | NDArray[np.uint8]) -> bytes:
