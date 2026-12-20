@@ -208,6 +208,14 @@ async def ws_stream(socket : WebSocket,
         return
 
     subscriber = bc_manager.subscribe(stream)
+    if subscriber is None:
+        try:
+            await socket.close(
+                reason="Stream is not mounted, please restart the stream."
+                )
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+        return
             
     while True:
     
