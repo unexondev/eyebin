@@ -254,3 +254,51 @@ def test_training_cancellation_and_busy_model_protection(tmp_path, event_loop):
         assert trainer.is_model_busy(model_rec.id) is False
     finally:
         trainer.shutdown(wait=True)
+
+
+def test_single_sample_small_mask_does_not_collapse_to_zero(tmp_path, event_loop):
+    """
+    Regression test: training on 1 snapshot with a sparse foreground mask (~2% area)
+    must not collapse to 0.0% foreground prediction in eval mode.
+    """
+    torch.manual_seed(0)
+    registry = ModelRegistry(root_dir=tmp_path)
+    model_rec = registry.create_model(
+        name="Small-Mask-Single-UNet",
+        config=UNetConfig(base_channels=8, input_size=64),
+    )
+    trainer = TrainingManager(
+        registry=registry,
+        event_loop=event_loop,
+        max_workers=1,
+        device="cpu",
+    )
+
+    try:
+        rng = np.random.default_rng(0)
+        img = rng.integers(10, 80, size=(64, 64, 3), dtype=np.uint8)
+        mask = np.zeros((64, 64), dtype=np.uint8)
+        # Small foreground object (~2.4% of pixels)
+        img[26:36, 26:36, :] = 240
+        mask[26:36, 26:36] = 255
+
+        job = trainer.start_training(
+            model_rec.id,
+            [TrainingSample(image=img, mask=mask)],
+            TrainingHyperparams(
+                epochs=25,
+                batch_size=1,
+                learning_rate=3e-3,
+                val_split=0.0,
+                yield_interval_sec=0.0,
+            ),
+        )
+        final_job = trainer.wait_for_job(job.job_id, timeout_sec=30.0)
+        assert final_job.status == TrainingJobStatus.COMPLETED
+
+        runtime = registry.load_runtime_model(model_rec.id, device="cpu")
+        pred_mask = runtime.predict(img, threshold=0.5)
+        assert pred_mask.any(), "Predicted mask collapsed to all zeros"
+        assert pred_mask[30, 30] is np.True_
+    finally:
+        trainer.shutdown(wait=True)

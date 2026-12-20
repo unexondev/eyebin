@@ -100,10 +100,28 @@ def bce_dice_loss(
     pred: torch.Tensor,
     target: torch.Tensor,
     smooth: float = 1e-5,
+    max_pos_weight: float = 25.0,
 ) -> torch.Tensor:
-    """Combined Binary Cross-Entropy and Dice loss used for segmentation."""
+    """
+    Class-balanced Binary Cross-Entropy + Dice loss for segmentation.
+
+    Dynamically weights foreground pixels (`pos_weight = clamp(neg / pos, 1, max_pos_weight)`)
+    so small objects in sparse masks (e.g. <1% of pixels) do not collapse to all-zero predictions.
+    """
     pred_clamped = pred.clamp(min=1e-6, max=1.0 - 1e-6)
-    bce = nn.functional.binary_cross_entropy(pred_clamped, target, reduction="mean")
+
+    pos_count = target.sum()
+    if float(pos_count.detach()) > 0.0:
+        neg_count = (target.numel() - pos_count).clamp(min=1.0)
+        pos_weight = (neg_count / pos_count.clamp(min=1.0)).clamp(1.0, max_pos_weight)
+    else:
+        pos_weight = 1.0
+
+    bce = -(
+        pos_weight * target * torch.log(pred_clamped)
+        + (1.0 - target) * torch.log(1.0 - pred_clamped)
+    ).mean()
+
     intersection = (pred_clamped * target).sum()
     dice = (2.0 * intersection + smooth) / (pred_clamped.sum() + target.sum() + smooth)
     return bce + (1.0 - dice)
