@@ -223,13 +223,15 @@ class SAM2MaskGenerator:
         self._lock = RLock()
         self._factory: MaskFactory | None = None
 
-    def is_available(self) -> bool:
-        """Return True if the SAM-2 package and configured checkpoint file exist."""
+    def availability_error(self) -> str | None:
+        """Return a human-readable reason if SAM-2 cannot be loaded, or None when ready."""
         _ensure_sam2_on_path()
         try:
             import sam2  # noqa: F401
-        except ImportError:
-            return False
+            from sam2.build_sam import build_sam2  # noqa: F401
+            from sam2.sam2_image_predictor import SAM2ImagePredictor  # noqa: F401
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
 
         is_abs_ckpt = pathlib.Path(self.ckpt_name_or_path).is_absolute()
         resolved_ckpt = (
@@ -237,7 +239,13 @@ class SAM2MaskGenerator:
             if is_abs_ckpt
             else dir_ckpts.joinpath(self.ckpt_name_or_path)
         )
-        return resolved_ckpt.is_file()
+        if not resolved_ckpt.is_file():
+            return f"Checkpoint not found at '{resolved_ckpt}'"
+        return None
+
+    def is_available(self) -> bool:
+        """Return True if the SAM-2 package and configured checkpoint file exist."""
+        return self.availability_error() is None
 
     def _ensure_loaded(self) -> MaskFactory:
         if self._factory is None:
@@ -359,23 +367,38 @@ class MaskService:
 
             if backend_pref == "mock":
                 self._generator: MaskGenerator = MockMaskGenerator()
+                logger.warning(
+                    "[MaskService] Using MockMaskGenerator (EYEBIN_MASK_BACKEND=mock). "
+                    "Generated masks are geometric placeholders, NOT real SAM-2 output."
+                )
             elif backend_pref == "sam2":
                 self._generator = SAM2MaskGenerator()
+                logger.info(
+                    "[MaskService] Configured to use real SAM2MaskGenerator (EYEBIN_MASK_BACKEND=sam2)."
+                )
             else:
                 # "auto": always prefer real SAM-2 when available — even with MOCK_MODE=true
                 # (which is primarily for mocking camera sensors). Fall back to MockMaskGenerator
                 # only when MOCK_MODE=true and SAM-2/checkpoint is unavailable.
                 sam2_gen = SAM2MaskGenerator()
-                if sam2_gen.is_available() or not mock_mode:
+                sam2_err = sam2_gen.availability_error()
+                if sam2_err is None or not mock_mode:
                     self._generator = sam2_gen
+                    logger.info("[MaskService] Using real SAM2MaskGenerator.")
                 else:
                     logger.warning(
-                        "SAM-2 package or checkpoint unavailable in MOCK_MODE; "
-                        "falling back to MockMaskGenerator."
+                        "[MaskService] Using MockMaskGenerator fallback (MOCK_MODE=true and SAM-2 unavailable: %s). "
+                        "Generated masks are geometric placeholders, NOT real SAM-2 output.",
+                        sam2_err,
                     )
                     self._generator = MockMaskGenerator()
         else:
             self._generator = generator
+            if self._generator.kind == "mock":
+                logger.warning(
+                    "[MaskService] Initialized with MockMaskGenerator. "
+                    "Generated masks are geometric placeholders, NOT real SAM-2 output."
+                )
 
         self._max_sessions = max_sessions
         self._lock = RLock()
@@ -435,6 +458,15 @@ class MaskService:
                 if prev_inc.issubset(inc_set) and prev_exc.issubset(exc_set):
                     logit_init = existing.logits
                 self._sessions.move_to_end(resolved_id)
+
+        if self._generator.kind == "mock":
+            logger.warning(
+                "[MaskService] Generating mask with MockMaskGenerator (NOT real SAM-2) "
+                "for session=%s (positive=%d, negative=%d).",
+                resolved_id,
+                len(clamped_inc),
+                len(clamped_exc),
+            )
 
         prediction = self._generator.predict(
             image=image,

@@ -72,6 +72,19 @@ def test_decode_image_bytes_applies_exif_orientation():
     assert decoded.flags.writeable is True
 
 
+def test_mask_service_logs_warning_when_using_mock_generator(caplog):
+    import logging
+
+    img = np.zeros((64, 64, 3), dtype=np.uint8)
+    with caplog.at_level(logging.WARNING, logger="backend.training.factory"):
+        service = MaskService(generator=MockMaskGenerator())
+        service.generate_mask(image=img, include_points=[(32, 32)], exclude_points=[])
+
+    messages = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING]
+    assert any("MockMaskGenerator" in msg for msg in messages)
+    assert any("Generating mask with MockMaskGenerator" in msg for msg in messages)
+
+
 def test_mask_service_rejects_empty_points_and_clamps_bounds():
     service = MaskService(generator=MockMaskGenerator())
     img = np.zeros((64, 64, 3), dtype=np.uint8)
