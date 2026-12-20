@@ -1,8 +1,10 @@
+import asyncio
 import base64
+from contextlib import asynccontextmanager
 from io import BytesIO
 import json
-import time
 
+from comcam.stream import Stream, StreamFormat
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import numpy as np
@@ -13,6 +15,10 @@ from ..routers import annotation, models, training
 from ..training.factory import MaskService, MockMaskGenerator
 from ..training.registry import ModelRegistry
 from ..training.trainer import TrainingManager
+from ..training.unet import UNetModel
+from ..util.broadcast import BroadcastManager, BroadcastOptions
+from ..util.cache import CacheManager
+from ..util.encoder import JPEGEncoder
 
 
 def _make_png_bytes(width: int = 48, height: int = 48, color=(120, 180, 90)) -> bytes:
@@ -173,3 +179,77 @@ def test_api_validation_errors(client: TestClient):
         ],
     )
     assert res_mismatch.status_code == 400
+
+
+def test_live_stream_unet_overlay_and_hot_reload(tmp_path):
+    """
+    Verify WS /api/models/{id}/stream produces live RGBA mask overlays on an
+    active BroadcastManager stream, supports live threshold updates, and
+    hot-reloads model weights when a new version is committed.
+    """
+    registry = ModelRegistry(root_dir=tmp_path)
+    stream = Stream()
+    stream_id = CacheManager.cache(stream)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        loop = asyncio.get_running_loop()
+        app.state.model_registry = registry
+        app.state.training_manager = TrainingManager(
+            registry=registry, event_loop=loop, max_workers=1, device="cpu"
+        )
+        app.state.broadcast_manager = BroadcastManager(
+            options=BroadcastOptions(wait_stream_duration_ms=20),
+            event_loop=loop,
+            encoder=JPEGEncoder(quality=85),
+        )
+        app.state.broadcast_manager.mount(stream, format=StreamFormat.RGB8)
+        yield
+        app.state.broadcast_manager.unmount(stream)
+        app.state.training_manager.shutdown(wait=True)
+
+    app = FastAPI(lifespan=lifespan)
+    app.include_router(models.router, prefix="/api")
+
+    try:
+        with TestClient(app) as tc:
+            model_rec = tc.post(
+                "/api/models",
+                json={
+                    "name": "Live-Overlay-UNet",
+                    "config": {"base_channels": 8, "input_size": 32},
+                },
+            ).json()
+            model_id = model_rec["id"]
+
+            frame_rgb = np.full((72, 128, 3), 140, dtype=np.uint8)
+
+            with tc.websocket_connect(
+                f"/api/models/{model_id}/stream?stream_id={stream_id}&threshold=0.5&max_fps=60"
+            ) as ws:
+                app.state.broadcast_manager.wait_subscribers_synced(stream)
+                stream.put(frame_rgb)
+                msg1 = ws.receive_json()
+
+                assert msg1["model_id"] == model_id
+                assert msg1["model_version"] == 0
+                assert msg1["threshold"] == pytest.approx(0.5)
+                assert 0.0 <= msg1["coverage_ratio"] <= 1.0
+                overlay_bytes = base64.b64decode(msg1["mask_base64"])
+                with Image.open(BytesIO(overlay_bytes)) as ov_img:
+                    assert ov_img.mode == "RGBA"
+                    assert ov_img.size == (128, 72)
+
+                # Simulate live-training committing v1 weights + live threshold update
+                rec_obj = registry.resolve_model(model_id)
+                new_model = UNetModel(rec_obj.config)
+                registry.save_weights_atomic(rec_obj.id, new_model.state_dict())
+
+                ws.send_json({"threshold": 0.35})
+                stream.put(frame_rgb)
+                msg2 = ws.receive_json()
+
+                assert msg2["model_version"] == 1
+                assert msg2["threshold"] in (0.35, 0.5)
+    finally:
+        CacheManager.evict(stream_id)

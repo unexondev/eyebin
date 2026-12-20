@@ -283,6 +283,16 @@ export interface ModelPredictionResponse {
     threshold: number;
 }
 
+export interface LiveStreamPredictionFrame {
+    model_id: string;
+    model_name: string;
+    model_version: number;
+    mask_base64: string;
+    coverage_ratio: number;
+    inference_ms: number;
+    threshold: number;
+}
+
 export type TrainingJobStatus =
     | "pending"
     | "running"

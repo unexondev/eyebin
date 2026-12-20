@@ -170,6 +170,42 @@ def encode_mask_png(mask: NDArray[np.bool_] | NDArray[np.uint8]) -> bytes:
     return buf.getvalue()
 
 
+def encode_mask_overlay_png(
+    mask: NDArray[np.bool_] | NDArray[np.uint8],
+    target_hw: tuple[int, int] | None = None,
+    max_dim: int = 512,
+    color: tuple[int, int, int] = (34, 197, 94),
+    alpha: int = 135,
+) -> bytes:
+    """
+    Encode a 2D binary mask as a compact translucent RGBA PNG whose aspect ratio
+    matches `target_hw` (H, W) so browser `object-contain` overlays align 1:1 with
+    live camera frames without full-HD per-frame encoding overhead.
+    """
+    arr = np.asarray(mask)
+    if arr.ndim == 3:
+        arr = arr[..., 0]
+    binary = (arr > 0) if arr.dtype != np.bool_ else arr
+
+    if target_hw is not None:
+        orig_h, orig_w = target_hw
+        scale = min(1.0, max_dim / max(1, max(orig_h, orig_w)))
+        dst_w = max(1, int(round(orig_w * scale)))
+        dst_h = max(1, int(round(orig_h * scale)))
+        if binary.shape != (dst_h, dst_w):
+            pil_bin = Image.fromarray(binary.astype(np.uint8) * 255, mode="L")
+            pil_bin = pil_bin.resize((dst_w, dst_h), resample=Image.Resampling.NEAREST)
+            binary = np.asarray(pil_bin, dtype=np.uint8) > 127
+
+    h, w = binary.shape[:2]
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    rgba[binary] = (color[0], color[1], color[2], alpha)
+
+    buf = BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", compress_level=1)
+    return buf.getvalue()
+
+
 def preprocess_image(
     image: NDArray[np.uint8] | Image.Image,
     input_size: int,
@@ -262,6 +298,26 @@ class UNetRuntime:
             return np.asarray(pil_prob, dtype=np.float32) / 255.0
 
         return output.astype(np.float32)
+
+    def predict_native(
+        self,
+        image: NDArray[np.uint8] | Image.Image,
+        threshold: float = 0.5,
+    ) -> tuple[NDArray[np.bool_], tuple[int, int]]:
+        """
+        Fast inference for live video overlays: returns `(native_mask, (orig_h, orig_w))`
+        at the model's native `input_size` without upscaling to full camera resolution.
+        """
+        if isinstance(image, Image.Image):
+            orig_w, orig_h = image.size
+        else:
+            orig_h, orig_w = image.shape[:2]
+
+        tensor = preprocess_image(image, self.config.input_size).unsqueeze(0).to(self.device)
+        with torch.no_grad():
+            output = self.model(tensor)[0, 0].detach().cpu().numpy()
+
+        return (output >= threshold).astype(np.bool_), (orig_h, orig_w)
 
     def predict(
         self,

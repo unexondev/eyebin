@@ -12,6 +12,7 @@ from ..training.unet import (
     decode_image_bytes,
     decode_mask_bytes,
     dice_coefficient,
+    encode_mask_overlay_png,
     encode_mask_png,
     mask_coverage_ratio,
 )
@@ -73,6 +74,24 @@ def test_mask_png_roundtrip():
 
     assert decoded.shape == (32, 40)
     assert np.array_equal(decoded > 127, mask)
+
+
+def test_mask_overlay_png_preserves_aspect_ratio_and_transparency():
+    from io import BytesIO
+    from PIL import Image
+
+    mask = np.zeros((32, 32), dtype=np.bool_)
+    mask[8:24, 8:24] = True
+
+    # 1280x720 (16:9) -> capped at max_dim=256 => 256x144 RGBA PNG
+    png = encode_mask_overlay_png(mask, target_hw=(720, 1280), max_dim=256)
+    with Image.open(BytesIO(png)) as img:
+        assert img.mode == "RGBA"
+        assert img.size == (256, 144)
+        arr = np.asarray(img)
+        assert arr[0, 0, 3] == 0        # background is fully transparent
+        assert arr[72, 128, 3] > 0      # foreground is visible
+        assert arr[72, 128, 1] > arr[72, 128, 0]  # green channel dominant
 
 
 def test_image_bytes_decode():
