@@ -1,5 +1,6 @@
 import axios from "axios"
 import { api } from "./lib/api"
+import { generateUUID } from "./lib/utils"
 import type { AppContext, AppActions, SensorResponse, StreamFormat } from "./lib/defs"
 import { AppState } from "./lib/defs"
 
@@ -70,7 +71,7 @@ export function App() {
 	}
 
 	function pushError(message: string) {
-		const id = crypto.randomUUID();
+		const id = generateUUID();
 
 		setAppContext(prev => ({
 			...prev,
@@ -91,7 +92,7 @@ export function App() {
 	}
 
 	function pushNotification(message: string) {
-		const id = crypto.randomUUID();
+		const id = generateUUID();
 
 		setAppContext(prev => ({
 			...prev,
