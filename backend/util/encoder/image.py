@@ -35,7 +35,11 @@ class JPEGEncoder(Encoder):
         # encoder map
         self._encoders: dict[StreamFormat, Callable[[NDArray], bytes]] = {
             StreamFormat.RGB8: self._rgb8,
+            StreamFormat.BGR8: self._bgr8,
+            StreamFormat.RGBA8: self._rgba8,
+            StreamFormat.BGRA8: self._bgra8,
             StreamFormat.GRAY8: self._gray8,
+            StreamFormat.DEPTH16: self._depth16,
         } # default encoder
 
         if encoders is not None:
@@ -80,6 +84,18 @@ class JPEGEncoder(Encoder):
         return buffer.getvalue()
 
 
+    def _bgr8(self, data : NDArray) -> bytes:
+        return self._rgb8(data[..., ::-1])
+
+
+    def _rgba8(self, data : NDArray) -> bytes:
+        return self._rgb8(data[..., :3])
+
+
+    def _bgra8(self, data : NDArray) -> bytes:
+        return self._rgb8(data[..., 2::-1])
+
+
     def _gray8(self, data : NDArray) -> bytes:
         
         image = Image.fromarray(
@@ -95,3 +111,14 @@ class JPEGEncoder(Encoder):
             )
 
         return buffer.getvalue()
+
+
+    def _depth16(self, data : NDArray) -> bytes:
+        # Visualize 16-bit depth (typically 0..4000mm for RealSense D400) as 8-bit grayscale
+        depth_u16 = data.astype(np.uint16, copy=False)
+        max_val = int(depth_u16.max()) if depth_u16.size else 0
+        if max_val > 0:
+            norm = np.clip((depth_u16.astype(np.float32) / min(max_val, 4000.0)) * 255.0, 0, 255).astype(np.uint8)
+        else:
+            norm = np.zeros(depth_u16.shape, dtype=np.uint8)
+        return self._gray8(norm)
