@@ -548,10 +548,7 @@ class MaskService:
             empty = len(self._sessions) == 0
 
         if empty and isinstance(self._generator, SAM2MaskGenerator):
-            if os.getenv("EYEBIN_LOW_MEMORY", "false").lower() == "true":
-                self._generator.unload()
-            else:
-                self._generator.release_features()
+            self._generator.unload()
         return removed
 
     def active_session_count(self) -> int:

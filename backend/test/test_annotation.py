@@ -125,3 +125,35 @@ def test_mock_mask_generator_caps_logit_memory_on_large_images():
     assert pred.mask[512, 1024] is np.True_
     assert pred.logits is not None
     assert max(pred.logits.shape) <= 128
+
+
+def test_mask_service_unloads_sam2_when_last_session_cleared(monkeypatch):
+    from ..training.factory import MaskPrediction, SAM2MaskGenerator
+
+    gen = SAM2MaskGenerator()
+    unload_calls = []
+    monkeypatch.setattr(gen, "unload", lambda: unload_calls.append(True))
+    monkeypatch.setattr(
+        gen,
+        "predict",
+        lambda image, include_points, exclude_points, logit_init=None, image_digest=None: MaskPrediction(
+            mask=np.ones(image.shape[:2], dtype=np.bool_),
+            score=0.9,
+            coverage_ratio=1.0,
+            logits=None,
+            generator="sam2",
+        ),
+    )
+
+    service = MaskService(generator=gen)
+    img = np.zeros((32, 32, 3), dtype=np.uint8)
+    sid1, _ = service.generate_mask(img, [(10, 10)], [])
+    sid2, _ = service.generate_mask(img, [(12, 12)], [])
+
+    # Clearing first session while another is active must not unload yet
+    service.clear_session(sid1)
+    assert unload_calls == []
+
+    # Clearing the last active session always unloads SAM-2 to reclaim memory
+    service.clear_session(sid2)
+    assert unload_calls == [True]
