@@ -114,3 +114,14 @@ def test_mask_service_rejects_empty_points_and_clamps_bounds():
     )
     assert pred.mask.shape == (64, 64)
     assert pred.mask[63, 0] is np.True_
+
+
+def test_mock_mask_generator_caps_logit_memory_on_large_images():
+    gen = MockMaskGenerator(max_logit_dim=128)
+    large_img = np.zeros((1024, 2048, 3), dtype=np.uint8)
+
+    pred = gen.predict(large_img, include_points=[(1024, 512)], exclude_points=[])
+    assert pred.mask.shape == (1024, 2048)
+    assert pred.mask[512, 1024] is np.True_
+    assert pred.logits is not None
+    assert max(pred.logits.shape) <= 128

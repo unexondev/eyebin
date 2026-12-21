@@ -245,3 +245,35 @@ def test_data_arrival_subscriber_leaves(
         future.result(0.5) # wait 500ms
 
     future.cancel()
+
+
+def test_broadcast_bounded_queue_drops_oldest(
+        event_loop : asyncio.AbstractEventLoop
+        ):
+
+    bc_mgr = BroadcastManager(
+        event_loop=event_loop,
+        options=BroadcastOptions(subscriber_queue_maxsize=2)
+        )
+
+    stream = Stream()
+    bc_mgr.mount(stream)
+
+    sub = bc_mgr.subscribe(stream)
+    bc_mgr.wait_subscribers_synced(stream)
+
+    # Push 10 frames rapidly without consuming; queue size must stay bounded at maxsize=2
+    for i in range(10):
+        stream.put(np.asarray([i, i + 1], dtype=np.ubyte))
+        time.sleep(0.01)
+
+    time.sleep(0.05)
+
+    assert sub.queue.qsize() <= 2
+
+    async def read_one():
+        return await sub.wait(timeout_ms=1000)
+
+    latest = asyncio.run_coroutine_threadsafe(read_one(), event_loop).result(timeout=2.0)
+    assert latest is not None
+    bc_mgr.unmount(stream)

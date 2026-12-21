@@ -13,8 +13,9 @@ from uuid import UUID, uuid4
 
 import numpy as np
 from numpy.typing import NDArray
+from PIL import Image
 
-from .unet import mask_coverage_ratio
+from .unet import mask_coverage_ratio, release_torch_memory
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +159,9 @@ class MaskFactory:
         self.logit_max = None
         self.mask = None
         self.score = 0.0
+        self._encoded_image_digest = None
+        if hasattr(self.predictor, "reset_predictor"):
+            self.predictor.reset_predictor()
 
     def produce(
         self,
@@ -233,9 +237,24 @@ class SAM2MaskGenerator:
         self.cfg_path = cfg_path or os.getenv(
             "EYEBIN_SAM2_CFG", "configs/sam2.1/sam2.1_hiera_t.yaml"
         )
-        self.device = device
+        self.device = device or os.getenv("EYEBIN_SAM2_DEVICE") or None
         self._lock = RLock()
         self._factory: MaskFactory | None = None
+
+    def release_features(self) -> None:
+        """Drop cached SAM-2 image embeddings from GPU/unified RAM."""
+        with self._lock:
+            if self._factory is not None:
+                self._factory.reset()
+        release_torch_memory()
+
+    def unload(self) -> None:
+        """Fully unload SAM-2 weights from memory (useful in low-memory / Jetson mode)."""
+        with self._lock:
+            if self._factory is not None:
+                self._factory.reset()
+                self._factory = None
+        release_torch_memory()
 
     def availability_error(self) -> str | None:
         """Return a human-readable reason if SAM-2 cannot be loaded, or None when ready."""
@@ -307,12 +326,16 @@ class MockMaskGenerator:
     """
     Lightweight deterministic mask generator used in explicit mock mask mode
     or unit tests when SAM-2 checkpoints or GPU are unavailable.
+
+    Stores compact low-resolution logits (<= 256px max side, matching SAM-2)
+    so high-resolution snapshots do not consume tens of MB per session.
     """
 
     kind: MaskGeneratorKind = "mock"
 
-    def __init__(self, radius_ratio: float = 0.14):
+    def __init__(self, radius_ratio: float = 0.14, max_logit_dim: int = 256):
         self.radius_ratio = radius_ratio
+        self.max_logit_dim = max_logit_dim
 
     def predict(
         self,
@@ -326,25 +349,41 @@ class MockMaskGenerator:
             raise ValueError("At least one point is required to generate a mask.")
 
         h, w = image.shape[:2]
-        yy, xx = np.ogrid[:h, :w]
-        radius = max(8.0, min(h, w) * self.radius_ratio)
+        scale = min(1.0, self.max_logit_dim / max(1, max(h, w)))
+        lh = max(1, int(round(h * scale)))
+        lw = max(1, int(round(w * scale)))
+
+        yy, xx = np.ogrid[:lh, :lw]
+        radius = max(4.0, min(lh, lw) * self.radius_ratio)
         r2 = radius * radius
 
-        if logit_init is not None and logit_init.shape == (h, w):
+        if logit_init is not None and logit_init.shape == (lh, lw):
             logits = logit_init.astype(np.float32).copy()
         else:
-            logits = np.full((h, w), -1.0, dtype=np.float32)
+            logits = np.full((lh, lw), -1.0, dtype=np.float32)
+
+        sx = lw / max(1, w)
+        sy = lh / max(1, h)
 
         for x, y in include_points:
-            dist2 = (xx - x) ** 2 + (yy - y) ** 2
+            px, py = x * sx, y * sy
+            dist2 = (xx - px) ** 2 + (yy - py) ** 2
             logits = np.where(dist2 <= r2, np.maximum(logits, 2.0), logits)
 
         excl_r2 = (radius * 0.75) ** 2
         for x, y in exclude_points:
-            dist2 = (xx - x) ** 2 + (yy - y) ** 2
+            px, py = x * sx, y * sy
+            dist2 = (xx - px) ** 2 + (yy - py) ** 2
             logits = np.where(dist2 <= excl_r2, -2.0, logits)
 
-        mask = (logits > 0.0).astype(np.bool_)
+        low_mask = (logits > 0.0).astype(np.bool_)
+        if (lh, lw) != (h, w):
+            pil_m = Image.fromarray(low_mask.astype(np.uint8) * 255, mode="L")
+            pil_m = pil_m.resize((w, h), resample=Image.Resampling.NEAREST)
+            mask = (np.asarray(pil_m, dtype=np.uint8) > 127).astype(np.bool_)
+        else:
+            mask = low_mask
+
         score = 0.92 if include_points else 0.5
         return MaskPrediction(
             mask=mask,
@@ -373,7 +412,7 @@ class MaskService:
     def __init__(
         self,
         generator: MaskGenerator | None = None,
-        max_sessions: int = 32,
+        max_sessions: int = 4,
     ):
         if generator is None:
             backend_pref = os.getenv("EYEBIN_MASK_BACKEND", "auto").strip().lower()
@@ -505,7 +544,15 @@ class MaskService:
 
     def clear_session(self, session_id: UUID) -> bool:
         with self._lock:
-            return self._sessions.pop(session_id, None) is not None
+            removed = self._sessions.pop(session_id, None) is not None
+            empty = len(self._sessions) == 0
+
+        if empty and isinstance(self._generator, SAM2MaskGenerator):
+            if os.getenv("EYEBIN_LOW_MEMORY", "false").lower() == "true":
+                self._generator.unload()
+            else:
+                self._generator.release_features()
+        return removed
 
     def active_session_count(self) -> int:
         with self._lock:

@@ -131,7 +131,7 @@ class BroadcastManager:
             
                 return None
             
-            sub = Subscriber()
+            sub = Subscriber(maxsize=self._opts.subscriber_queue_maxsize)
 
             def _unsubscribe_locked(stream : Stream = stream, 
                                     subscriber : Subscriber = sub
@@ -311,13 +311,25 @@ class BroadcastManager:
         try:
             _queue.put_nowait(_item)
         except QueueFull:
-            pass
+            # Drop oldest queued frame so slow consumers never accumulate
+            # unbounded memory (critical on Jetson 8 GB unified RAM) or stale lag.
+            try:
+                _queue.get_nowait()
+            except Exception:
+                pass
+            try:
+                _queue.put_nowait(_item)
+            except QueueFull:
+                pass
 
 
 class Subscriber:
 
-    def __init__(self, on_unsubscribe : Callable[[Subscriber], None] | None = None):
-        self.queue = Queue()    
+    def __init__(self,
+                 on_unsubscribe : Callable[[Subscriber], None] | None = None,
+                 maxsize : int = 2
+                 ):
+        self.queue = Queue(maxsize=maxsize)
         self._unsub_cb = on_unsubscribe
 
     async def wait(self, timeout_ms : float | None = None) -> bytes | None:
@@ -349,6 +361,7 @@ class Subscriber:
 @dataclass(frozen=True)
 class BroadcastOptions:
     wait_stream_duration_ms : int = 100 # 100 milliseconds by default
+    subscriber_queue_maxsize : int = 2  # bounded queue prevents OOM on slow links
 
 
 @dataclass(frozen=True)

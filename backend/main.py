@@ -1,12 +1,16 @@
 from contextlib import asynccontextmanager
 import asyncio
+import os
 
 # for debugging
 import logging
 from rich.logging import RichHandler
 
+_log_level_name = os.getenv("EYEBIN_LOG_LEVEL", "INFO").upper()
+_log_level = getattr(logging, _log_level_name, logging.INFO)
+
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=_log_level,
     format="%(message)s\n",
     handlers=[RichHandler()]
 )
@@ -37,11 +41,13 @@ from .util.encoder import JPEGEncoder
 async def lifespan(app: FastAPI):
     loop = asyncio.get_running_loop()
 
+    jpeg_quality = max(10, min(100, int(os.getenv("EYEBIN_JPEG_QUALITY", "80"))))
+
     # initialization
     app.state.broadcast_manager = BroadcastManager(
         options=BroadcastOptions(),
         event_loop=loop,
-        encoder=JPEGEncoder(quality=100),  # TODO make quality env variable
+        encoder=JPEGEncoder(quality=jpeg_quality),
     )
     app.state.model_registry = ModelRegistry()
     app.state.training_manager = TrainingManager(
