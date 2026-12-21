@@ -1,5 +1,6 @@
 import Dexie, { type Table } from "dexie";
 import type { Point, SensorResponse } from "./defs";
+import { generateUUID } from "./utils";
 
 export interface SnapshotSensorInfo {
     device_name: string;
@@ -67,7 +68,7 @@ export function createSnapshot(
     sensor: SensorResponse | SnapshotSensorInfo
 ): Snapshot {
     return {
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         timestamp: Date.now(),
         sensor: {
             device_name: sensor.device_name,
@@ -80,7 +81,7 @@ export function createSnapshot(
 export function createDataset(name: string, description = ""): DatasetRecord {
     const now = Date.now();
     return {
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         name: name.trim(),
         description: description.trim(),
         created_at: now,
@@ -98,7 +99,7 @@ export function createAnnotatedSample(params: {
     coverage_ratio: number;
 }): AnnotatedSample {
     return {
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         dataset_id: params.dataset_id,
         snapshot_id: params.snapshot_id,
         timestamp: Date.now(),
