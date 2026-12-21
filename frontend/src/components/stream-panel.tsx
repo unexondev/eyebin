@@ -67,10 +67,26 @@ export default function StreamPanel({
 
     const profiles = sensor_selected?.supported_profiles ?? [];
 
+    const encodable_profiles = profiles
+        .filter(
+            (profile) =>
+                encodableFormats !== null &&
+                encodableFormats.includes(profile.format)
+        )
+        .sort((a, b) => {
+            if (a.stream_type !== b.stream_type) {
+                return a.stream_type.localeCompare(b.stream_type);
+            }
+            if (a.width !== b.width) return b.width - a.width;
+            if (a.height !== b.height) return b.height - a.height;
+            if (a.fps !== b.fps) return b.fps - a.fps;
+            return a.format.localeCompare(b.format);
+        });
+
     const [profile_idx_selected, setProfileIdxSelected] = useState<number | null>(null);
 
     const profile_selected =
-        profile_idx_selected != null ? profiles[profile_idx_selected] : undefined;
+        profile_idx_selected != null ? encodable_profiles[profile_idx_selected] : undefined;
 
     const socket = useRef<WebSocket | null>(null);
     const overlaySocket = useRef<WebSocket | null>(null);
@@ -494,31 +510,25 @@ export default function StreamPanel({
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectGroup>
-                                    {profiles
-                                        .filter(
-                                            (profile) =>
-                                                encodableFormats &&
-                                                encodableFormats.includes(profile.format)
-                                        )
-                                        .map((profile, idx) => (
-                                            <SelectItem
-                                                key={idx}
-                                                value={idx}
-                                                disabled={
-                                                    is_selected_sensor_streaming() &&
-                                                    !is_profile_active(profile)
-                                                }
-                                            >
-                                                {is_selected_sensor_streaming() &&
-                                                is_profile_active(profile) ? (
-                                                    <div className="flex justify-center items-center">
-                                                        <FaCircle className="!w-2 text-green-500" />
-                                                    </div>
-                                                ) : null}
+                                    {encodable_profiles.map((profile, idx) => (
+                                        <SelectItem
+                                            key={idx}
+                                            value={idx}
+                                            disabled={
+                                                is_selected_sensor_streaming() &&
+                                                !is_profile_active(profile)
+                                            }
+                                        >
+                                            {is_selected_sensor_streaming() &&
+                                            is_profile_active(profile) ? (
+                                                <div className="flex justify-center items-center">
+                                                    <FaCircle className="!w-2 text-green-500" />
+                                                </div>
+                                            ) : null}
 
-                                                {getStreamProfileLabel(profile)}
-                                            </SelectItem>
-                                        ))}
+                                            {getStreamProfileLabel(profile)}
+                                        </SelectItem>
+                                    ))}
                                 </SelectGroup>
                             </SelectContent>
                         </Select>
