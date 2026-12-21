@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import gc
 from io import BytesIO
 from typing import Any
 from uuid import UUID
@@ -253,6 +254,17 @@ def mask_coverage_ratio(mask: NDArray[np.bool_] | NDArray[np.uint8]) -> float:
     if arr.size == 0:
         return 0.0
     return float((arr > 0).sum() / arr.size)
+
+
+def release_torch_memory() -> None:
+    """
+    Reclaim Python objects and PyTorch CUDA caching-allocator blocks.
+    Essential on unified-memory devices (e.g. Jetson Orin Nano 8 GB) where
+    cached CUDA memory directly reduces available system RAM.
+    """
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 class UNetRuntime:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import os
 import time
 from uuid import UUID
 
@@ -39,6 +40,7 @@ from ..training.unet import (
     encode_mask_overlay_png,
     encode_mask_png,
     mask_coverage_ratio,
+    release_torch_memory,
 )
 from ..util.broadcast import BroadcastManager
 from ..util.cache import CacheManager
@@ -144,15 +146,20 @@ async def predict_with_model(
         raise HTTPException(status_code=400, detail="Uploaded image is empty.")
 
     def _run_predict():
-        runtime = registry.load_runtime_model(model_id)
-        rgb = decode_image_bytes(image_bytes)
-        mask = runtime.predict(rgb, threshold=threshold)
-        png_bytes = encode_mask_png(mask)
-        h, w = mask.shape[:2]
-        return runtime, mask, png_bytes, w, h
+        device = os.getenv("EYEBIN_OVERLAY_DEVICE") or None
+        runtime = registry.load_runtime_model(model_id, device=device)
+        try:
+            rgb = decode_image_bytes(image_bytes)
+            mask = runtime.predict(rgb, threshold=threshold)
+            png_bytes = encode_mask_png(mask)
+            h, w = mask.shape[:2]
+            return runtime.model_name or "", mask, png_bytes, w, h
+        finally:
+            del runtime
+            release_torch_memory()
 
     try:
-        runtime, mask, png_bytes, width, height = await asyncio.to_thread(_run_predict)
+        model_name, mask, png_bytes, width, height = await asyncio.to_thread(_run_predict)
     except ModelNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -161,7 +168,7 @@ async def predict_with_model(
 
     return ModelPredictionResponse(
         model_id=model_id,
-        model_name=runtime.model_name or "",
+        model_name=model_name,
         mask_base64=base64.b64encode(png_bytes).decode("ascii"),
         width=width,
         height=height,
@@ -245,7 +252,11 @@ async def ws_live_model_stream(
 
         # Hot-reload weights whenever live-training commits a new model version
         if runtime_state["runtime"] is None or runtime_state["version"] != latest_rec.version:
-            runtime_state["runtime"] = registry.load_runtime_model(model_id)
+            if runtime_state["runtime"] is not None:
+                runtime_state["runtime"] = None
+                release_torch_memory()
+            overlay_device = os.getenv("EYEBIN_OVERLAY_DEVICE") or None
+            runtime_state["runtime"] = registry.load_runtime_model(model_id, device=overlay_device)
             runtime_state["version"] = latest_rec.version
             logger.info(
                 "[LiveOverlay] Loaded model '%s' v%d for live stream %s",
@@ -315,6 +326,8 @@ async def ws_live_model_stream(
         except asyncio.CancelledError:
             pass
         subscriber.unsubscribe()
+        runtime_state["runtime"] = None
+        release_torch_memory()
         try:
             await socket.close()
         except (RuntimeError, WebSocketDisconnect):

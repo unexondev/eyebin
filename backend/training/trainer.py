@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 import logging
+import os
 import random
 from threading import Event, RLock
 import time
@@ -26,6 +27,7 @@ from .unet import (
     dice_coefficient,
     preprocess_image,
     preprocess_mask,
+    release_torch_memory,
 )
 
 logger = logging.getLogger(__name__)
@@ -182,9 +184,15 @@ class TrainingManager:
     ):
         self._registry = registry
         self._loop = event_loop
-        self._device = torch.device(
-            device if device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
+        resolved_device = (
+            device
+            if device is not None
+            else (
+                os.getenv("EYEBIN_TRAIN_DEVICE")
+                or ("cuda" if torch.cuda.is_available() else "cpu")
+            )
         )
+        self._device = torch.device(resolved_device)
         self._executor = ThreadPoolExecutor(
             max_workers=max(1, max_workers),
             thread_name_prefix="eyebin-trainer",
@@ -354,6 +362,10 @@ class TrainingManager:
             self._notify_subscribers_locked(job, self._clone_snapshot(job.snapshot))
 
         start_monotonic = time.monotonic()
+        model: UNetModel | None = None
+        optimizer: optim.Optimizer | None = None
+        img_tensors: list[torch.Tensor] | None = None
+        mask_tensors: list[torch.Tensor] | None = None
 
         try:
             record = self._registry.resolve_model(model_id)
@@ -554,6 +566,10 @@ class TrainingManager:
                     self._clone_snapshot(job.snapshot),
                     close=True,
                 )
+        finally:
+            # Release GPU/unified RAM promptly after every training job (critical on Jetson 8 GB)
+            del model, optimizer, img_tensors, mask_tensors
+            release_torch_memory()
 
     def _finish_cancelled(self, job: _InternalJob) -> None:
         with self._lock:
