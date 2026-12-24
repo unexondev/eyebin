@@ -190,7 +190,9 @@ export default function StreamPanel({
         try {
             await api.post<StatusResponse>("/stream/stop", {
                 sensor_id: sensor_id_selected as string,
-                profiles: [profile_selected] as StreamProfileModelType[],
+                // Use the profiles the sensor is actually running: the dropdown
+                // selection is empty after a page reload or sensor refresh.
+                profiles: sensor_selected?.config.entries.map((entry) => entry.profile) ?? [],
             });
 
             appActions.pushNotification("Stream has been stopped succesfully.");
