@@ -40,6 +40,20 @@ const RightPanelOptions = {
 	scripts: 3
 }
 
+// FastAPI sends `detail` as a string for HTTPException, but as a list of
+// { type, loc, msg, input } objects for 422 validation errors.
+function formatErrorMessage(error: unknown): string {
+	if (typeof error === "string") return error;
+
+	if (Array.isArray(error)) {
+		return error
+			.map(item => item?.msg ? `${item.loc?.join(".") ?? "request"}: ${item.msg}` : JSON.stringify(item))
+			.join("; ");
+	}
+
+	return JSON.stringify(error) ?? "An unexpected error occured.";
+}
+
 export function App() {
 
 	// application state	
@@ -70,8 +84,9 @@ export function App() {
 		}))
 	}
 
-	function pushError(message: string) {
+	function pushError(error: unknown) {
 		const id = generateUUID();
+		const message = formatErrorMessage(error);
 
 		setAppContext(prev => ({
 			...prev,
